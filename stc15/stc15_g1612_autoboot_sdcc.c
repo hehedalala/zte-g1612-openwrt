@@ -1,16 +1,11 @@
 /*
  * ZTE ZXHN G1612 OpenWrt Auto-Cold-Boot Helper for STC15W408AS-35I-SOP20 (SDCC)
+ * v2: Push-pull TX during command injection + wait for "bytes read: OK" after
+ *     nand read (eliminating fixed-delay race before bootz).
  *
  * Build    : sdcc -mmcs51 stc15_g1612_autoboot_sdcc.c
  *            packihx stc15_g1612_autoboot_sdcc.ihx > stc15_g1612_autoboot.hex
- * Flash    : stcgal -P stc15 -p /dev/ttyUSB0 -t 11059 stc15_g1612_autoboot.hex
- *            (Internal IRC = 11.0592 MHz -> 115200 bps 8N1, 0% baudrate error!)
- *
- * Wiring (SOP-20):
- *   Pin 8  (VCC)       -> G1612 3.3V (add 0.1uF / 104 cap across Pin 8 & Pin 10)
- *   Pin 10 (GND)       -> G1612 GND
- *   Pin 15 (P3.0/RxD)  -> G1612 UART TX
- *   Pin 16 (P3.1/TxD)  -> G1612 UART RX (optional 220~1k ohm series resistor)
+ * Flash    : STC-ISP / stcgal with Internal IRC = 11.0592 MHz (115200 8N1)
  */
 
 #include <stdint.h>
@@ -53,9 +48,9 @@ static void uart_init_115200(void)
     CLK_DIV = 0x00;
     P_SW1 &= 0x3F;
 
-    /* P3.0 input, P3.1 quasi-bidirectional */
+    /* P3.0 (RxD): quasi-bidirectional input; P3.1 (TxD): push-pull output */
     P3M1 &= (uint8_t)~0x03;
-    P3M0 &= (uint8_t)~0x03;
+    P3M0 = (P3M0 & (uint8_t)~0x01) | 0x02;
 
     SCON = 0x50;        /* 8-bit UART, REN = 1 */
     AUXR = 0x05;        /* T2x12 = 1 (1T), S1ST2 = 1 (UART1 uses Timer 2), T2R = 0 */
@@ -93,14 +88,14 @@ static void release_uart_and_sleep(void)
     }
 }
 
-/* Match "any key" in incoming U-Boot banner, with ~20s timeout */
-static uint8_t wait_for_uboot_prompt(void)
+/* Wait for an exact substring on RX with a loop-count timeout */
+static uint8_t wait_for_str(const char *target, uint32_t max_loops)
 {
-    static const char __code target[] = "any key";
     uint8_t idx = 0;
-    uint32_t timeout = 0;
+    uint32_t t = 0;
 
-    while (timeout < 8000000UL) {
+    RI = 0;
+    while (t < max_loops) {
         if (RI) {
             uint8_t c = SBUF;
             RI = 0;
@@ -113,7 +108,7 @@ static uint8_t wait_for_uboot_prompt(void)
                 idx = (c == (uint8_t)target[0]) ? 1 : 0;
             }
         }
-        timeout++;
+        t++;
     }
     return 0;
 }
@@ -124,32 +119,36 @@ void main(void)
 
     uart_init_115200();
 
-    if (!wait_for_uboot_prompt()) {
+    /* 1. Wait up to ~20s for U-Boot "Hit any key to stop autoboot" */
+    if (!wait_for_str("any key", 8000000UL)) {
         release_uart_and_sleep();
     }
 
-    /* Interrupt U-Boot autoboot reliably */
+    /* 2. Interrupt U-Boot autoboot reliably */
     for (i = 0; i < 12; i++) {
         uart_send_byte('\r');
         delay_ms(30);
     }
+    delay_ms(400);
+
+    /* 3. Disable ARM TWD hardware watchdog and U-Boot watchdog */
+    uart_send_str("mw.l 0x00800628 0\r");
     delay_ms(300);
 
-    /* Disable ARM TWD hardware watchdog and U-Boot watchdog */
-    uart_send_str("mw.l 0x00800628 0\r");
-    delay_ms(250);
-
     uart_send_str("watchdog disable\r");
-    delay_ms(250);
+    delay_ms(300);
 
-    /* Load OpenWrt kernel + DTB from NAND slot 1 (0x3980000, 4 MiB) */
+    /* 4. Load OpenWrt kernel + DTB from NAND slot 1 (0x3980000, 4 MiB) */
     uart_send_str("nand read 0x42000000 0x3980000 0x400000\r");
-    delay_ms(2500);
 
-    /* Boot OpenWrt */
+    /* Wait for U-Boot "bytes read: OK" (or ~6s fallback) before bootz */
+    wait_for_str("read: OK", 2500000UL);
+    delay_ms(300);
+
+    /* 5. Boot OpenWrt */
     uart_send_str("bootz 0x42000000\r");
-    delay_ms(100);
+    delay_ms(200);
 
-    /* Float TX/RX and sleep until next power-cycle */
+    /* 6. Float TX/RX and sleep until next power-cycle */
     release_uart_and_sleep();
 }
