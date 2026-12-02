@@ -1,0 +1,15 @@
+{
+	"adblock": {
+		"description": "DNS AdBlock management",
+		"read": {
+			"ubus": {
+				"adblock": [ "status", "get_user_rules", "get_whitelist" ]
+			}
+		},
+		"write": {
+			"ubus": {
+				"adblock": [ "set_user_rules", "set_whitelist", "restart" ]
+			}
+		}
+	}
+}

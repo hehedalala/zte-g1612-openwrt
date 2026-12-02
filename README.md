@@ -26,12 +26,21 @@
 
 ```text
 ├── firmware/
-│   ├── g1612-slot1-flash-v5-acp-idm-extroot.bin   # 【推荐】OpenWrt 6.18.55 内核 + DTB（ACP + IDM + 48MB plugin_data extroot）
-│   ├── g1612-slot1-acp-idm-extroot.dts / .dtb     # 对应设备树源码与编译产物
+│   ├── g1612-slot1-flash-v6-openclash.bin         # 【推荐】最新内核（ACP + IDM + 48MB extroot + OpenClash 内核符号）
+│   ├── g1612-slot1-flash-v5-acp-idm-extroot.bin   # 48MB extroot 版内核（无 OpenClash 符号）
+│   ├── g1612-slot1-acp-idm-extroot.dts / .dtb     # extroot 设备树源码与编译产物
 │   ├── g1612-slot1-flash-v5-acp-idm.bin           # 基础版内核（plugin_data 只读，使用 5.6MB 内置 overlay）
 │   ├── g1612-slot1-acp-idm.dts / .dtb             # 基础版设备树
 │   ├── g1612-root-v5-acp-idm.squashfs             # 完整只读 rootfs（含 LuCI、双核 netune、硬件流卸载默认开启）
 │   └── g1612-slot1-ram-v2.bin                     # TFTP 内存版 initramfs（首次刷机/救援用）
+├── openclash-bundle/                              # 【一键安装包】OpenClash + 12 个内核模块 + Mihomo ARMv5 软浮点核心
+│   ├── kmods/                                     # 预编译好的 6.18.55 内核模块（tun/tproxy/socket/diag/conntrack-netlink）
+│   ├── luci-app-openclash-0.48.002.apk            # OpenClash LuCI 安装包
+│   ├── clash_meta                                 # Mihomo Meta v1.19.34 (ARMv5 软浮点 + UPX-LZMA 压缩至 15.4MB)
+│   └── install_openclash.sh                       # 全自动一键安装与坑点修复脚本
+├── adblock-bundle/                                # 【一键安装包】LuCI DNS AdBlock 广告拦截面板
+│   ├── files/                                     # LuCI 视图、菜单、ACL 与 ucode RPC 后端
+│   └── install_adblock.sh                         # 一键安装脚本
 ├── kernel-patches/
 │   ├── zx279128s.c                                # Cortex-A9 ACP 窗口初始化 (0x00a20000)
 │   └── zte-eth/                                   # ZX279128S 以太网 + PPE + 中断式一致 DMA IDM 驱动
@@ -43,7 +52,7 @@
 │   ├── stc15_g1612_autoboot_sdcc.c                # STC15W408AS 自动冷启动源码（SDCC，v2 实时等 read: OK + 推挽 TX）
 │   ├── stc15_g1612_autoboot.c                     # Keil C51 参考源码
 │   └── stc15_g1612_autoboot.hex                   # 已编译的 Intel HEX 成品（IRC 11.0592 MHz）
-└── SHA256SUMS.txt                                 # 所有固件与 HEX 的 SHA-256 校验值
+└── SHA256SUMS.txt                                 # 所有固件、核心与 HEX 的 SHA-256 校验值
 ```
 
 ---
@@ -208,17 +217,52 @@ umount /tmp/ext
 
 ---
 
-## 六、引用与致谢（References & Acknowledgments）
+## 六、一键安装 OpenClash 与 DNS AdBlock（已内置全部踩坑修复）
+
+### 1. 一键安装 OpenClash（含 12 个内核模块 + Mihomo 软浮点核心）
+前提：路由器已刷入 **`firmware/g1612-slot1-flash-v6-openclash.bin`** 并开启 **48 MB `plugin_data` extroot**（见第四节第 6 步）。
+
+从本仓库 **[Releases (v2.0)](https://github.com/hehedalala/zte-g1612-openwrt/releases/tag/v2.0)** 下载 `openclash-bundle-g1612-v6.tar.gz` 解压后，将 `openclash-bundle/` 目录上传到路由器 `/tmp/openclash-bundle` 后执行一条命令即可：
+```bash
+# 在电脑上上传安装包
+scp -O -r openclash-bundle root@192.168.10.1:/tmp/
+
+# 在路由器上执行一键安装
+ssh root@192.168.10.1 "sh /tmp/openclash-bundle/install_openclash.sh"
+```
+
+该脚本已自动解决移植过程中遇到的 **7 个核心坑点**：
+1. **补齐全部 12 个 `6.18.55` 内核模块并开机自启**：`tun`、`/dev/net/tun`、`nft_tproxy`、`nf_tproxy_ipv4/6`、`nft_socket`、`nf_socket_ipv4/6`、`inet_diag`、`tcp/udp/raw_diag`、`nf_conntrack_netlink`。
+2. **修复 `apk` 依赖解析**：自动屏蔽失效的 `targets/sanechips` 源，并在 `/lib/apk/db/installed` 中注册本地 `kmod-*` 与 `libpthread`/`librt` 虚拟提供项。
+3. **修复 `dnsmasq-full` 在 `ujail` 中崩溃导致无法分配 DHCP IP 的问题**：自动注释 `/etc/init.d/dnsmasq` 中的 `ujail`/`capabilities` 沙箱调用。
+4. **修复 LuCI 不显示 OpenClash 菜单与 `RPCError` 弹窗**：自动把 `ucode`、`ucode-mod-*` 与 `rpcd`/`rpcd-mod-ucode` 统一升级对齐至 `libucode.so.20261009`。
+5. **解决 ZX279128S 无硬件 VFP 浮点导致 `Illegal instruction` 的问题**：内置软浮点 **`mihomo-linux-armv5`（v1.19.34）** 并经 UPX-LZMA 压缩至 15.4 MB（实测可用）。
+6. **避免 UBIFS 大文件落盘截断**：先清理重复的 `metacubexd`（软链到 `zashboard`）和旧核心释放空间，再拷贝并做 `sync` + `drop_caches` + SHA-256 回读校验。
+7. **预置国内上游 DNS + 放行 9090 控制面板**：自动配置 `223.5.5.5` / `119.29.29.29` / 阿里 DoH 避免订阅节点解析超时，并放行私网 `192.168.0.0/16` 访问 TCP `9090`。
+
+安装完成后刷新 LuCI（`Ctrl+F5`），进入 **服务 → OpenClash** 填入你的订阅链接即可启用。
+
+### 2. 一键安装 DNS AdBlock 广告拦截面板
+```bash
+scp -O -r adblock-bundle root@192.168.10.1:/tmp/
+ssh root@192.168.10.1 "sh /tmp/adblock-bundle/install_adblock.sh"
+```
+安装完成后在 LuCI **服务 → DNS AdBlock** 即可管理拦截规则和白名单（已自动处理 `/etc/dnsmasq-ad.conf` 权限为 `0644` 与 `ujail` 兼容性）。
+
+---
+
+## 七、引用与致谢（References & Acknowledgments）
 
 本项目的实现建立在众多优秀开源社区工作的基础之上，特此致谢：
 
 1. **[Zlion-Y/zte-e2631-openwrt](https://github.com/Zlion-Y/zte-e2631-openwrt)**：本移植的核心上游仓库。本项目直接复用了其 ZX279128S 平台支持、PR #4（PPE/PPPoE 硬件卸载）、PR #5（`wifi-acp` Cortex-A9 ACP 一致性 DMA）、PR #6（`wifi-idm` NPP IDM 中断驱动硬件卸载）、`e2631-netune` 双核调度脚本以及 `e2631-userdata` 大容量 UBIFS extroot 架构。
 2. **ZX279128S 内核与以太网/PPE/FFE 驱动贡献者**：感谢 **Navid Ghahremani**、**Sheldon Qi** 以及 `zte-e2631-openwrt` 社区贡献者（`tigaotg`、`zwthys-cyber`、`cnjn` 等）在 ZX279128S / ZX279133 逆向与驱动开发中的开创性工作。
 3. **[OpenWrt](https://openwrt.org/)** 与 **[openwrt/mt76](https://github.com/openwrt/mt76)**：感谢 OpenWrt 社区及 MT7915/MT7916 无线驱动维护者（Felix Fietkau 等）。
-4. **[SDCC (Small Device C Compiler)](https://sdcc.sourceforge.net/)** 与 **STC**：用于开源编译和烧录 STC15W408AS 自动引导单片机固件。
+4. **[vernesong/OpenClash](https://github.com/vernesong/OpenClash)**、**[MetaCubeX/mihomo](https://github.com/MetaCubeX/mihomo)**、**[Zephyruso/zashboard](https://github.com/Zephyruso/zashboard)** 与 **[UPX](https://upx.github.io/)**：提供透明代理插件、软浮点 ARMv5 Mihomo 核心、轻量控制面板与可执行文件压缩支持。
+5. **[SDCC (Small Device C Compiler)](https://sdcc.sourceforge.net/)** 与 **STC**：用于开源编译和烧录 STC15W408AS 自动引导单片机固件。
 
 ---
 
-## 七、免责声明
+## 八、免责声明
 
 本项目仅供学习与技术交流，刷机与焊接存在一定硬件损坏风险，请务必提前备份原厂 `bootloader` / `tag` / `wifi` 分区并自行承担操作风险。
