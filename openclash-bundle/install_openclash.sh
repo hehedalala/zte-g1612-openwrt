@@ -69,9 +69,10 @@ sed -i -E 's/^([[:space:]]*)(procd_add_jail|procd_set_param capabilities|procd_s
 echo "[4/7] Installing luci-app-openclash..."
 apk add --no-cache --allow-untrusted "$DIR/luci-app-openclash-0.48.002.apk"
 
-echo "[5/7] Aligning ucode and rpcd-mod-ucode ABI (fixes LuCI Lua runtime & RPCError)..."
-UPG_PKGS=$(apk list -I 2>/dev/null | awk '/^(ucode|rpcd)/{sub(/-[0-9].*/,"",$1); print $1}')
+echo "[5/7] Aligning ucode, rpcd, netifd, and wpad ABI (fixes LuCI Lua runtime, RPCError & Wi-Fi)..."
+UPG_PKGS=$(apk list -I 2>/dev/null | awk '/^(ucode|rpcd|netifd|hostapd-common)/{sub(/-[0-9].*/,"",$1); print $1}')
 apk upgrade --no-cache $UPG_PKGS
+apk add --no-cache --upgrade wpad-basic-mbedtls
 
 echo "[6/7] Freeing duplicate UI and deploying soft-float Mihomo core with SHA-256 readback verify..."
 rm -f /usr/bin/.apk.* /usr/sbin/.apk.*
@@ -85,7 +86,8 @@ for try in 1 2 3; do
   # Delete first so UBIFS copy-on-write allocates fresh space cleanly
   rm -f /etc/openclash/core/clash_meta
   sync
-  cp "$DIR/clash_meta" /etc/openclash/core/clash_meta
+  # Use 64K fsync chunks to avoid UBIFS LEB-boundary wbuf corruption on large incompressible files
+  dd if="$DIR/clash_meta" of=/etc/openclash/core/clash_meta bs=64k conv=fsync 2>/dev/null
   chmod +x /etc/openclash/core/clash_meta
   sync
   sleep 1
