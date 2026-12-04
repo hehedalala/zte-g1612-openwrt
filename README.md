@@ -1,10 +1,12 @@
-# ZTE ZXHN G1612（电信版）OpenWrt 6.18.55 完整移植与无人值守冷启动方案
+# ZTE ZXHN G1612 / G1660 OpenWrt 6.18.55 完整移植与免单片机原生冷启动方案
 
-面向 **中兴 ZXHN G1612（中国电信版 / UNI）** 的 OpenWrt 6.18.55 固件、内核补丁、大容量扩展分区（38.4 MB 可用 `/overlay`）以及基于**单颗裸片 STC15W408AS-35I-SOP20 单片机**的自动冷启动引导方案。
+面向 **中兴 ZXHN G1612（128 MB 闪存，电信版 / UNI）** 与 **中兴 ZXHN G1660（256 MB 闪存）** 的 OpenWrt 6.18.55 固件、内核补丁、超大容量 `/overlay`（G1612 可达 **82.2 MB**，G1660 可达 **82.7 MB**）以及两种冷启动方案：
 
-- **安全双系统**：保留原厂 `slot0`（不动 `bootloader` / `tag` / `wifi` / `slot0`），OpenWrt 安装在 `slot1`（`owrt_kernel` + `owrt_ubi`）+ `plugin_data`（48 MB extroot）。
+- **【最新推荐 v3.0】免单片机原生冷启动 + 82.2 MB 大空间 + LED/双网口完全体（见第七节）**：
+  - **G1612**：仅钳掉正面 2 颗 Board ID 上拉电阻（`GPIO 62` + `GPIO 43`，`vid=54 → 34`），刷入同密钥签名的 G1660 **`U-Boot 2021.01`**，即可用原生 `saveenv` 永久实现**零单片机、零串口输入冷启动 OpenWrt**，并整合全部剩余闪存得到 **82.2 MB 可用 `/overlay`**，同步修复 3 颗物理 LED（`GPIO 8/41/60`）与精简双物理网口（`lan1` + `wan`）。
+  - **G1660**：原厂自带 `U-Boot 2021.01`，**免拆机改电阻、零侵入不动原厂 128 MB 系统**，直接把 OpenWrt 装进高 128 MB 空闲区，原生 `saveenv` 冷启动 + **82.7 MB `/overlay`**，随时 `run bootcmd_stock` 回切原厂系统（见第八节）。
+- **【原方案 v2.0】免改主板硬件的双系统 + STC15 单片机冷启动**：保留原厂 `slot0`（不动 `bootloader` / `tag` / `wifi` / `slot0`），OpenWrt 安装在 `slot1` + `plugin_data`（38.4 MB extroot），通过单颗裸片 STC15W408AS-35I-SOP20 自动截获 U-Boot 引导。
 - **千兆满血无线**：集成上游 Cortex-A9 **ACP 缓存一致性 DMA** + **NPP IDM 硬件中断卸载** + **PPE 硬件流卸载** + **双核中断隔离**，5G HE160 实测峰值 **1,127 Mbps**（完全跑满千兆 WAN 口），下行硬件卸载命中率 **98.61%**。
-- **超低成本自动冷启动**：因中兴原厂 U-Boot 开启了 Secure Boot，直接冷启动默认进入原厂 `slot0`；本方案**仅使用一颗裸 IC 单片机（STC15W408AS-35I-SOP20）**，通过 4 根飞线监听串口自动截获 U-Boot 并加载 `slot1` OpenWrt，完成后串口切高阻进入 `<1 μA` 深度休眠。
 
 ---
 
@@ -26,13 +28,20 @@
 
 ```text
 ├── firmware/
-│   ├── g1612-slot1-flash-v6-openclash.bin         # 【推荐】最新内核（ACP + IDM + 48MB extroot + OpenClash 内核符号）
+│   ├── g1612-max-v6-led.uImage                    # 【G1612 免单片机推荐】v3.0 满血版（82.2MB /overlay + LED 修复 + 精简 2 网口）
+│   ├── g1612-max-v6-led.dts / .dtb                # G1612 v3.0 设备树源码与编译产物
+│   ├── g1660-flash-v6.uImage                      # 【G1660 推荐】256MB 零侵入版（82.7MB /overlay，保留原厂双系统）
+│   ├── g1660-flash-v6.dts / .dtb                  # G1660 设备树源码与编译产物
+│   ├── g1660_full_boot.bin                        # G1660 原厂签名 secondboot + U-Boot 2021.01（0x000000–0x0E0000）
+│   ├── g1612-slot1-flash-v6-openclash.bin         # 【G1612 单片机版】ACP + IDM + 48MB extroot + OpenClash 内核符号
 │   ├── g1612-slot1-flash-v5-acp-idm-extroot.bin   # 48MB extroot 版内核（无 OpenClash 符号）
 │   ├── g1612-slot1-acp-idm-extroot.dts / .dtb     # extroot 设备树源码与编译产物
 │   ├── g1612-slot1-flash-v5-acp-idm.bin           # 基础版内核（plugin_data 只读，使用 5.6MB 内置 overlay）
 │   ├── g1612-slot1-acp-idm.dts / .dtb             # 基础版设备树
-│   ├── g1612-root-v5-acp-idm.squashfs             # 完整只读 rootfs（含 LuCI、双核 netune、硬件流卸载默认开启）
+│   ├── g1612-root-v5-acp-idm.squashfs             # 完整只读 rootfs（G1612 / G1660 通用）
 │   └── g1612-slot1-ram-v2.bin                     # TFTP 内存版 initramfs（首次刷机/救援用）
+├── docs/
+│   └── g1612_vid34_resistor_mod.jpg               # G1612 免单片机硬件改电阻实拍红框标注图（GPIO 62 + GPIO 43）
 ├── openclash-bundle/                              # 【一键安装包】OpenClash + 12 个内核模块 + Mihomo ARMv5 软浮点核心
 │   ├── kmods/                                     # 预编译好的 6.18.55 内核模块（tun/tproxy/socket/diag/conntrack-netlink）
 │   ├── luci-app-openclash-0.48.002.apk            # OpenClash LuCI 安装包
@@ -251,18 +260,207 @@ ssh root@192.168.10.1 "sh /tmp/adblock-bundle/install_adblock.sh"
 
 ---
 
-## 七、引用与致谢（References & Acknowledgments）
+## 七、免单片机终极方案：G1612 改电阻 (`vid=34`) + U-Boot 2021.01 + 82.2 MB `/overlay` + LED/双网口一步到位教程
+
+> **实测达成状态**：按下面步骤从头做完一遍，即可直接得到：
+> - **彻底去掉 STC15 单片机**：断电冷启动 0 串口输入、全自动直进 OpenWrt 6.18.55 SMP；
+> - **82.2 MB 可用 `/overlay`**（吃干抹净 128 MB 闪存，同时完整只读保留原厂 `bootloader / others / tag / wifi / usercfg`）；
+> - **3 颗物理 LED 修复**（`blue:status` GPIO 8、`green:wan-online` GPIO 41、`red:status` GPIO 60）；
+> - **精简双物理网口**（仅显示真实的 `lan1` + `wan`，无多余虚口）；
+> - **Wi-Fi 6 (`MT7916AN`) + 硬件流卸载 + OpenClash + DNS AdBlock** 全就绪。
+
+### 原理简述
+- G1612 与 G1660 同为 `ZX279128S` 且共用相同的 BootROM AES/RSA-2048 验签密钥，因此 G1612 可直接引导 G1660 的 **`secondboot + U-Boot 2021.01`**（支持标准 `saveenv` 自定义 `bootcmd`）。
+- G1660 `U-Boot 2021.01` 在遇到 G1612 原版 `product_vid = 54 (0x36)` 时会清零 SPI-NAND 复用寄存器 `0x94200008`；把主板正面 3.3V 上拉排阻里的 **`GPIO 62` (bit 2)** 和 **`GPIO 43` (bit 4)** 钳掉后，`product_vid` 变为 **`34 (0x22, F3600C0)`**——不仅自动开启 SPI-NAND 复用（`0x94200008 = 0x555ffff`），而且复位键正好匹配原机 `GPIO 18`（不会误触发 TFTP 恢复死循环）。
+- `vid=34` 模式下 U-Boot 默认不会拉起 G1612 独有的 MT7916AN 三路供电（`GPIO 21=3.3V`、`GPIO 51=1.8V`、`GPIO 10=1.0V`、`GPIO 55=RST`），且开 D-cache 时读 SPI-NAND 偶发 DMA 缓存不一致；通过在 `bootcmd` 头部加 `dcache off;` 并在 `nand read` 之后补写 G1612 原厂 pinmux（`0x94200004=0x00effeff`, `0x9420000c=0x003e3f85`）与供电时序，即可 100% 稳定冷启动。
+
+### 新分区布局（128 MB SPI-NAND）
+
+| 分区 | 偏移 | 大小 | 说明 |
+|---|---|---|---|
+| `mtd0` `bootloader` | `0x0000000` | 2 MB | `g1660_full_boot.bin`（`0x000000–0x0E0000`）+ U-Boot 环境变量（`0x180000`），只读 |
+| `mtd7` `others` | `0x0200000` | 1 MB | 原厂保留，只读 |
+| `mtd1` `tag` | `0x0300000` | 2 MB | 原厂保留，只读 |
+| `mtd2` `wifi` | `0x0500000` | 2 MB | MT7916AN 无线校准数据，只读 |
+| `mtd3` `usercfg` | `0x0700000` | 4 MB | 原厂保留，只读 |
+| `mtd4` `owrt_ubi` | `0x0b00000` | 16 MB | OpenWrt 只读根文件系统（`g1612-root-v5-acp-idm.squashfs`） |
+| `mtd5` `owrt_kernel` | `0x1b00000` | 4 MB | OpenWrt 内核（`g1612-max-v6-led.uImage`） |
+| `mtd6` `plugin_data` | `0x1f00000` | **97 MB** | 776 PEB 全部划给 UBIFS `/overlay`（实测 **82.2 MB** 总容量 / **77.9 MB** 可用） |
+
+### 完整一步到位操作步骤
+
+#### 第 1 步：拆机钳掉 2 颗 Board ID 上拉电阻（`vid=54 → 34`）
+打开屏蔽罩，找到主芯片（ZXIC）左侧红框标出的两颗贴片电阻（对应 **`GPIO 62`** 和 **`GPIO 43`** 的 3.3V 上拉电阻），用斜口钳/镊子直接夹掉即可（**无需补焊接地，背面已有原厂下拉电阻**）：
+
+![G1612 改 vid=34 扣掉的两颗电阻位置](docs/g1612_vid34_resistor_mod.jpg)
+
+#### 第 2 步：准备 TFTP 与串口，刷入 `U-Boot 2021.01` + `owrt_ubi` + `owrt_kernel`
+1. 电脑网口直连 G1612 任意网口，将电脑静态 IP 设为 `192.168.1.2/24`（或与 U-Boot 同网段），在仓库 `firmware/` 目录启动 TFTP 服务（UDP 69），确保以下 3 个文件在 TFTP 根目录：
+   - `g1660_full_boot.bin`（917,504 字节）
+   - `g1612-root-v5-acp-idm.squashfs`（7,049,216 字节）
+   - `g1612-max-v6-led.uImage`（3,567,646 字节）
+2. 接好 TTL 串口（`115200 8N1`），上电并在 U-Boot 倒计时按回车进入命令行。
+   > **强烈建议先备份原厂 `bootloader`（`0x000000` 大小 `0x100000`）以防万一。**
+3. 在原厂 U-Boot 中刷入 G1660 `U-Boot 2021.01` 并清空旧环境变量区（`0x180000`）：
+```text
+setenv ipaddr 192.168.1.1
+setenv serverip 192.168.1.2
+
+tftp 0x44000000 g1660_full_boot.bin
+nand erase 0x0 0x100000
+nand write 0x44000000 0x0 0xe0000
+nand erase 0x180000 0x20000
+reset
+```
+4. 重启后串口应打印：
+   - `8s vid 0x22`、`128s product_vid = 34`
+   - `94200008 : 555ffff`
+   - `spi_nand spi-flash@0: READ ID data: 01-15-01, skyhigh SPI NAND was found. 128 MiB`
+5. 在 `U-Boot 2021.01` 倒计时按空格进入 `=>`，**先关 D-cache**，再刷入 `owrt_ubi`、`owrt_kernel` 并清空 97 MB `plugin_data`：
+```text
+dcache off
+setenv ipaddr 192.168.1.1
+setenv serverip 192.168.1.2
+
+# 1) 刷写只读 rootfs 到 owrt_ubi (0x0b00000)
+tftp 0x44000000 g1612-root-v5-acp-idm.squashfs
+nand erase 0x0b00000 0x1000000
+nand write 0x44000000 0x0b00000 0x6c0000
+
+# 2) 刷写满血版内核（82.2MB /overlay + LED + 双网口）到 owrt_kernel (0x1b00000)
+tftp 0x44000000 g1612-max-v6-led.uImage
+nand erase 0x1b00000 0x400000
+nand write 0x44000000 0x1b00000 0x380000
+
+# 3) 整块清空 97 MB plugin_data (0x1f00000 ~ 0x8000000)
+nand erase 0x1f00000 0x6100000
+```
+
+#### 第 3 步：写入永久冷启动环境变量并重启
+在 `=>` 逐条执行以下 4 条命令（**注意不要漏掉 `dcache off;` 和 `0x5f716db0`**）：
+```text
+setenv bootargs console=ttyAMA0,115200n8 earlycon e2631.storage.autoadopt=0 zx279128s_eth.wifi_offload=1 ubi.mtd=owrt_ubi ubi.mtd=plugin_data ubi.block=0,0 root=/dev/ubiblock0_0 rootfstype=squashfs rootwait
+
+setenv bootcmd 'dcache off; mw.l 0x00800628 0; nand read 0x44000000 0x1b00000 0x400000; cp.b 0x5f716db0 0x45000000 0x8000; mw.l 0x94200004 0x00effeff; mw.l 0x9420000c 0x003e3f85; gpiotest dir 21 out; gpiotest value 21 1; gpiotest dir 51 out; gpiotest value 51 1; gpiotest dir 10 out; gpiotest value 10 1; gpiotest dir 55 out; gpiotest value 55 0; sleep 1; gpiotest value 55 1; bootm 0x44000000 - 0x45000000'
+
+saveenv
+reset
+```
+> 此时系统会自动进入 OpenWrt（约 30 秒出现 `Please press Enter to activate this console.`）。
+
+#### 第 4 步：格式化 97 MB `plugin_data` 为 82.2 MB `/overlay`
+在 OpenWrt 串口（或 `ssh root@192.168.10.1`）执行：
+```sh
+ubidetach -m 6 2>/dev/null
+ubiformat /dev/mtd6 -y
+ubiattach -m 6 -d 1
+ubimkvol /dev/ubi1 -N userdata -m
+mount -t ubifs ubi1_0 /mnt && df -h /mnt && umount /mnt
+sync && reboot
+```
+重启后执行 `df -h /overlay`，确认看到 `/dev/ubi1_0  82.2M  ...  77.9M  /overlay`。
+
+#### 第 5 步：开启无线自启、清理 LuCI 虚口并联网安装 OpenClash + DNS AdBlock
+将 G1612 的 `wan` 口接上级路由器联网，在 OpenWrt 终端执行：
+```sh
+# 1) 开启 Wi-Fi 6 开机自动加载，清理 /etc/board.json 和网络配置里多余的 lan2/lan3 虚口
+rm -f /etc/e2631-wifi-noautoload
+uci del_list network.@device[0].ports='lan2' 2>/dev/null
+uci del_list network.@device[0].ports='lan3' 2>/dev/null
+uci commit network
+sed -i 's/"lan1",/"lan1"/; /"lan2"/d; /"lan3"/d' /etc/board.json
+sed -i 's/lan1 lan2 lan3/lan1/g' /etc/board.d/02_network 2>/dev/null
+/etc/init.d/rpcd restart
+
+# 2) 屏蔽不存在的 sanechips 源并同步升级 ucode（确保 LuCI Lua 桥接正常显示 OpenClash）
+sed -i '/sanechips/d' /etc/apk/repositories.d/distfeeds.list
+apk update && apk upgrade ucode
+```
+随后按第六节上传并执行 `openclash-bundle/install_openclash.sh` 和 `adblock-bundle/install_adblock.sh`（或通过 `apk add adblock-fast luci-app-adblock-fast luci-i18n-adblock-fast-zh-cn` 安装官方新版 AdBlock Fast 并启用 `https://anti-ad.net/domains.txt`），最后 `sync && reboot` 即可彻底拔掉串口线正常使用！
+
+---
+
+## 八、ZTE ZXHN G1660（256 MB 闪存）零侵入免单片机一步到位教程
+
+G1660 与 G1612 同为 `ZX279128S` + `MT7916AN`（256 MB RAM），但原厂自带 **256 MB Winbond SPI-NAND（`ef-aa-22`）** 与 **`U-Boot 2021.01`（`vid=56`）**，所以比 G1612 更省事：
+- **免拆机改电阻、免刷 U-Boot、免单片机**；
+- **零侵入保留原厂低 128 MB 双系统**，OpenWrt 全部装在高 128 MB 空闲区；
+- 随时可在 U-Boot 执行 `run bootcmd_stock` 一键回切原厂系统。
+
+### 高 128 MB 分区规划
+
+| 分区 | 偏移 | 大小 | 说明 |
+|---|---|---|---|
+| 低 128 MB | `0x0000000`–`0x7ffffff` | 128 MB | 原厂 `bootloader / tag / wifi / usercfg / 双槽系统` 完整保留不动 |
+| `owrt_kernel` | `0x8000000` | 4 MB | OpenWrt 内核（`firmware/g1660-flash-v6.uImage`） |
+| `owrt_ubi` | `0x8400000` | 20 MB | OpenWrt 只读根文件系统（`firmware/g1612-root-v5-acp-idm.squashfs`） |
+| `plugin_data` | `0x9800000` | **100 MB** | 800 PEB 全部划给 UBIFS `/overlay`（实测 **82.7 MB** 可用） |
+
+### 一步到位操作步骤
+
+#### 第 1 步：在 G1660 `U-Boot 2021.01` 下 TFTP 刷入并配置双系统自启动
+电脑设静态 IP `192.168.1.2/24`，在 `firmware/` 目录开 TFTP 服务，串口（`115200 8N1`）打断 U-Boot 进入 `=>` 后依次执行：
+```text
+setenv ipaddr 192.168.1.1
+setenv serverip 192.168.1.2
+
+# 1) 刷写 G1660 内核到 0x8000000
+tftp 0x44000000 g1660-flash-v6.uImage
+nand erase 0x8000000 0x400000
+nand write 0x44000000 0x8000000 0x380000
+
+# 2) 刷写通用只读 rootfs 到 0x8400000
+tftp 0x44000000 g1612-root-v5-acp-idm.squashfs
+nand erase 0x8400000 0x1400000
+nand write 0x44000000 0x8400000 0x6c0000
+
+# 3) 清空 100 MB plugin_data
+nand erase 0x9800000 0x6400000
+
+# 4) 配置永久免单片机自启动（同时保留原厂回切命令 bootcmd_stock）
+setenv bootargs console=ttyAMA0,115200n8 earlycon e2631.storage.autoadopt=0 zx279128s_eth.wifi_offload=1 ubi.mtd=owrt_ubi ubi.mtd=plugin_data ubi.block=0,0 root=/dev/ubiblock0_0 rootfstype=squashfs rootwait
+setenv bootcmd_stock 'zxboot'
+setenv bootcmd 'mw.l 0x00800628 0; nand read 0x44000000 0x8000000 0x400000; cp.b 0x4f716db0 0x43000000 0x8000; bootm 0x44000000 - 0x43000000'
+saveenv
+reset
+```
+
+#### 第 2 步：格式化 100 MB `plugin_data` 为 82.7 MB `/overlay`
+首次冷启动自动进入 OpenWrt 后，在串口或 `ssh root@192.168.10.1` 执行（先用 `cat /proc/mtd` 确认 `plugin_data` 对应的 `mtdN` 编号，一般为 `mtd7`）：
+```sh
+PART=$(awk -F: '/"plugin_data"/{gsub(/mtd/,"",$1); print $1}' /proc/mtd)
+ubidetach -m "$PART" 2>/dev/null
+ubiformat /dev/mtd"$PART" -y
+ubiattach -m "$PART" -d 1
+ubimkvol /dev/ubi1 -N userdata -m
+mount -t ubifs ubi1_0 /mnt && df -h /mnt && umount /mnt
+sync && reboot
+```
+
+#### 第 3 步：开启无线自启并安装 OpenClash + DNS AdBlock
+重启确认 `df -h /overlay` 显示 **82.7 MB** 后，接通 WAN 口联网执行：
+```sh
+rm -f /etc/e2631-wifi-noautoload
+sed -i '/sanechips/d' /etc/apk/repositories.d/distfeeds.list
+apk update && apk upgrade ucode
+```
+随后同样按第六节执行 `openclash-bundle/install_openclash.sh` 和 `adblock-bundle/install_adblock.sh`（或安装官方 `adblock-fast`），`sync && reboot` 即可完成。如需临时切回原厂系统，在 U-Boot 下执行 `run bootcmd_stock` 即可。
+
+---
+
+## 九、引用与致谢（References & Acknowledgments）
 
 本项目的实现建立在众多优秀开源社区工作的基础之上，特此致谢：
 
 1. **[Zlion-Y/zte-e2631-openwrt](https://github.com/Zlion-Y/zte-e2631-openwrt)**：本移植的核心上游仓库。本项目直接复用了其 ZX279128S 平台支持、PR #4（PPE/PPPoE 硬件卸载）、PR #5（`wifi-acp` Cortex-A9 ACP 一致性 DMA）、PR #6（`wifi-idm` NPP IDM 中断驱动硬件卸载）、`e2631-netune` 双核调度脚本以及 `e2631-userdata` 大容量 UBIFS extroot 架构。
 2. **ZX279128S 内核与以太网/PPE/FFE 驱动贡献者**：感谢 **Navid Ghahremani**、**Sheldon Qi** 以及 `zte-e2631-openwrt` 社区贡献者（`tigaotg`、`zwthys-cyber`、`cnjn` 等）在 ZX279128S / ZX279133 逆向与驱动开发中的开创性工作。
-3. **[OpenWrt](https://openwrt.org/)** 与 **[openwrt/mt76](https://github.com/openwrt/mt76)**：感谢 OpenWrt 社区及 MT7915/MT7916 无线驱动维护者（Felix Fietkau 等）。
-4. **[vernesong/OpenClash](https://github.com/vernesong/OpenClash)**、**[MetaCubeX/mihomo](https://github.com/MetaCubeX/mihomo)**、**[Zephyruso/zashboard](https://github.com/Zephyruso/zashboard)** 与 **[UPX](https://upx.github.io/)**：提供透明代理插件、软浮点 ARMv5 Mihomo 核心、轻量控制面板与可执行文件压缩支持。
-5. **[SDCC (Small Device C Compiler)](https://sdcc.sourceforge.net/)** 与 **STC**：用于开源编译和烧录 STC15W408AS 自动引导单片机固件。
+3. **[celeron633/ZX279127S-Reverse](https://github.com/celeron633/ZX279127S-Reverse)**：感谢其公开的中兴 ZX279127S/128S U-Boot 安全启动逆向资料。
+4. **[OpenWrt](https://openwrt.org/)** 与 **[openwrt/mt76](https://github.com/openwrt/mt76)**：感谢 OpenWrt 社区及 MT7915/MT7916 无线驱动维护者（Felix Fietkau 等）。
+5. **[vernesong/OpenClash](https://github.com/vernesong/OpenClash)**、**[MetaCubeX/mihomo](https://github.com/MetaCubeX/mihomo)**、**[Zephyruso/zashboard](https://github.com/Zephyruso/zashboard)** 与 **[UPX](https://upx.github.io/)**：提供透明代理插件、软浮点 ARMv5 Mihomo 核心、轻量控制面板与可执行文件压缩支持。
+6. **[SDCC (Small Device C Compiler)](https://sdcc.sourceforge.net/)** 与 **STC**：用于开源编译和烧录 STC15W408AS 自动引导单片机固件。
 
 ---
 
-## 八、免责声明
+## 十、免责声明
 
 本项目仅供学习与技术交流，刷机与焊接存在一定硬件损坏风险，请务必提前备份原厂 `bootloader` / `tag` / `wifi` 分区并自行承担操作风险。
