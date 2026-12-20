@@ -203,9 +203,9 @@ ssh root@192.168.10.1 "sh /tmp/openclash-bundle/install_openclash.sh"
 
 针对 ZX279128S 在 PIO 模式下访问 SPI-NAND 偶发数据损坏 / UBIFS 触发只读（`error -117`）的问题，本仓库已完成以下修复与防护：
 
-1. **内核驱动修复（[kernel-patches/spi-zx.c](kernel-patches/spi-zx.c)，已合入 `g1612-max-v6-led.uImage` 与 `g1660-flash-v6.uImage`）**：
-   - 在 PIO 数据传输期间使用 `local_irq_save()` 关本地中断并增加 `wmb()` 屏障，避免 64 字节 TX FIFO（25 MHz 下约 20 μs 耗尽）被 Wi-Fi / 网卡中断抢占导致欠载丢页；
-   - 补全 `ZX_QSPI_INT_TX_UNDERRUN | ZX_QSPI_INT_RX_OVERRUN | ZX_QSPI_INT_WDOG_OVERRUN` 状态检查，发现硬件传输异常立即返回 `-EIO` 而非静默成功。
+1. **内核驱动修复（[kernel-patches/skyhigh.c](kernel-patches/skyhigh.c) + [kernel-patches/spi-zx.c](kernel-patches/spi-zx.c)，已合入 `g1612-max-v6-led.uImage` 与 `g1660-flash-v6.uImage`）**：
+   - **`skyhigh.c`（根治 512 字节 `0xFF` 丢页问题，参考上游 PR #16）**：将 `update_cache_variants` 的两条变体从 `0x34`（`reset=false`）改为 `0x32/0x02` Program Load（`reset=true`），彻底解决 SkyHigh S35ML01G301（ID `01:15`）在 UBIFS/JFFS2 混合写入与 GC 压力下偶发页首 512 字节变 `0xFF` 导致的损坏与只读；
+   - **`spi-zx.c`**：在 PIO 数据传输期间使用 `local_irq_save()` 关本地中断并增加 `wmb()` 屏障，避免 64 字节 TX FIFO 被中断抢占导致欠载丢页；补全 `TX_UNDERRUN / RX_OVERRUN / WDOG_OVERRUN` 状态检查。
 2. **大文件落盘与日常使用建议**：
    - 写入大体积二进制（如 `clash_meta`）请使用 15.4 MB UPX 版并通过 `dd bs=64k conv=fsync` + `echo 3 > /proc/sys/vm/drop_caches && sha256sum` 做回读校验（`install_openclash.sh` 已内置）；
    - 将去广告规则缓存、运行日志等高频写入目录放到 `/tmp` 内存盘（121 MB 可用）；
